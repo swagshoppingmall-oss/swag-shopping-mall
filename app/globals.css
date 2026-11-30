@@ -1970,6 +1970,23 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .page-heading { margin: 14px 0 34px; }
 .page-heading h1 { margin: 7px 0; color: var(--forest-deep); font-family: var(--serif); font-size: 39px; font-weight: 500; letter-spacing: -.035em; }
 .page-heading p { margin: 0; color: #83857e; font-size: 12px; }
+.policy-page { max-width: 930px; }
+.policy-heading { margin: 8px 0 30px; border-bottom: 1px solid var(--line); padding: 0 0 24px; }
+.policy-heading h1 { margin: 9px 0 10px; color: var(--forest-deep); font-family: var(--serif); font-size: clamp(32px,5vw,46px); font-weight: 500; letter-spacing: -.035em; }
+.policy-heading p { max-width: 680px; margin: 0; color: #74776f; font-size: 13px; line-height: 1.8; }
+.policy-heading small { display: block; margin-top: 15px; color: #96978f; font-size: 10px; }
+.policy-content { overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: #fffefa; }
+.policy-section { display: grid; grid-template-columns: 38px minmax(0,1fr); gap: 16px; padding: 23px 25px; }
+.policy-section + .policy-section { border-top: 1px solid #f0eee8; }
+.policy-section-number { color: #8d7ac8; font-size: 10px; font-weight: 700; letter-spacing: .08em; }
+.policy-section h2 { margin: -4px 0 9px; color: var(--forest-deep); font-family: var(--serif); font-size: 19px; font-weight: 500; }
+.policy-section p, .policy-section li { color: #71756e; font-size: 12px; line-height: 1.85; }
+.policy-section p { margin: 0 0 9px; }
+.policy-section p:last-child { margin-bottom: 0; }
+.policy-section ul { display: grid; gap: 7px; margin: 9px 0 0; padding-left: 18px; }
+.policy-related { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; margin-top: 20px; color: #85877e; font-size: 10px; }
+.policy-related a { color: var(--forest); font-weight: 650; }
+.policy-related a:hover { text-decoration: underline; text-underline-offset: 3px; }
 .cart-layout, .checkout-layout { display: grid; grid-template-columns: minmax(0,1fr) 340px; align-items: start; gap: 46px; }
 .cart-lines { border-top: 1px solid var(--line); }
 .cart-line { display: grid; grid-template-columns: 90px minmax(130px,1fr) auto auto 24px; align-items: center; gap: 17px; padding: 17px 0; border-bottom: 1px solid var(--line); }
@@ -2337,6 +2354,13 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .footer-links { gap: 12px; }
   .copyright { grid-column: 1/-1; }
   .page-shell { padding-block: 30px 60px; }
+  .policy-heading { margin-bottom: 20px; }
+  .policy-heading h1 { font-size: 34px; }
+  .policy-heading p { font-size: 12px; }
+  .policy-section { grid-template-columns: 25px minmax(0,1fr); gap: 9px; padding: 18px 15px; }
+  .policy-section h2 { font-size: 17px; }
+  .policy-section p, .policy-section li { font-size: 11px; }
+  .policy-related { gap: 10px 14px; }
   .page-heading { margin-bottom: 25px; }
   .page-heading h1 { font-size: 32px; }
   .cart-layout, .checkout-layout { grid-template-columns: 1fr; gap: 25px; }

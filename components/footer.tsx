@@ -20,6 +20,11 @@ export function Footer() {
             <Link href="/orders">Track an order</Link>
             <Link href="/login">Sign in</Link>
           </div>
+          <div className="footer-link-group">
+            <span className="footer-link-heading">Policies</span>
+            <Link href="/privacy-policy">Privacy policy</Link>
+            <Link href="/terms-and-conditions">Terms &amp; conditions</Link>
+          </div>
         </nav>
       </div>
       <div className="footer-bottom">
