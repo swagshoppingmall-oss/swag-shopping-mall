@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { SITE_URL } from "@/lib/site-url";
 import CatalogView from "./catalog-view";
 
 export const metadata: Metadata = {
@@ -7,7 +8,7 @@ export const metadata: Metadata = {
   alternates: { canonical: "/products" },
   openGraph: {
     type: "website",
-    url: "https://swagshoppingmall.com/products",
+    url: `${SITE_URL}/products`,
     title: "Shop Online | Swag Shopping Mall",
     description: "Browse everyday essentials and more at great prices.",
   },

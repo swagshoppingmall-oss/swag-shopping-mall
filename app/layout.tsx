@@ -3,10 +3,11 @@ import { StoreProvider } from "@/components/store-provider";
 import { SplashScreen } from "@/components/splash-screen";
 import { Header } from "@/components/header";
 import { Footer } from "@/components/footer";
+import { SITE_URL } from "@/lib/site-url";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  metadataBase: new URL("https://swagshoppingmall.com"),
+  metadataBase: new URL(SITE_URL),
   title: {
     default: "Swag Shopping Mall | Everyday Essentials at Great Prices",
     template: "%s | Swag Shopping Mall",
@@ -17,7 +18,7 @@ export const metadata: Metadata = {
     type: "website",
     locale: "en_IN",
     siteName: "Swag Shopping Mall",
-    url: "https://swagshoppingmall.com",
+    url: SITE_URL,
     title: "Swag Shopping Mall | Everyday Essentials at Great Prices",
     description: "Discover quality everyday products at great prices, with convenient online shopping across India.",
   },
@@ -41,7 +42,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
                 "@context": "https://schema.org",
                 "@type": "OnlineStore",
                 name: "Swag Shopping Mall",
-                url: "https://swagshoppingmall.com",
+                url: SITE_URL,
                 description: "Online shopping for everyday essentials at great prices.",
                 currenciesAccepted: "INR",
                 areaServed: { "@type": "Country", name: "India" },

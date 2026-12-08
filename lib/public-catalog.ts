@@ -25,7 +25,7 @@ export type PublicProduct = {
   lastModified?: Date;
 };
 
-const projectId = process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID;
+const projectId = process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID || "swag-shopping-mall";
 const apiKey = process.env.NEXT_PUBLIC_FIREBASE_API_KEY;
 
 function documentUrl(path: string) {

@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { PolicyPage } from "@/components/policy-page";
+import { SITE_URL } from "@/lib/site-url";
 
 export const metadata: Metadata = {
   title: "Privacy Policy",
@@ -7,7 +8,7 @@ export const metadata: Metadata = {
   alternates: { canonical: "/privacy-policy" },
   openGraph: {
     type: "website",
-    url: "https://swagshoppingmall.com/privacy-policy",
+    url: `${SITE_URL}/privacy-policy`,
     title: "Privacy Policy | Swag Shopping Mall",
     description: "Learn how Swag Shopping Mall collects, uses, and protects information when you shop.",
   },

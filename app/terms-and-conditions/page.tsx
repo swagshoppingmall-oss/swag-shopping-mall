@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { PolicyPage } from "@/components/policy-page";
+import { SITE_URL } from "@/lib/site-url";
 
 export const metadata: Metadata = {
   title: "Terms & Conditions",
@@ -7,7 +8,7 @@ export const metadata: Metadata = {
   alternates: { canonical: "/terms-and-conditions" },
   openGraph: {
     type: "website",
-    url: "https://swagshoppingmall.com/terms-and-conditions",
+    url: `${SITE_URL}/terms-and-conditions`,
     title: "Terms & Conditions | Swag Shopping Mall",
     description: "Read the terms for browsing, ordering, payment, delivery, and returns at Swag Shopping Mall.",
   },

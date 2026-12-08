@@ -1,13 +1,12 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { fetchPublicProduct } from "@/lib/public-catalog";
+import { SITE_URL } from "@/lib/site-url";
 import ProductView from "./product-view";
 
 type ProductPageProps = {
   params: Promise<{ id: string }>;
 };
-
-const siteUrl = "https://swagshoppingmall.com";
 
 export async function generateMetadata({ params }: ProductPageProps): Promise<Metadata> {
   const { id } = await params;
@@ -19,7 +18,7 @@ export async function generateMetadata({ params }: ProductPageProps): Promise<Me
     };
   }
 
-  const url = `${siteUrl}/product/${encodeURIComponent(product.id)}`;
+  const url = `${SITE_URL}/product/${encodeURIComponent(product.id)}`;
   const description = product.description || `Shop ${product.name} at Swag Shopping Mall. Quality everyday products at great prices.`;
   return {
     title: product.name,
@@ -46,7 +45,7 @@ export default async function ProductPage({ params }: ProductPageProps) {
   const product = await fetchPublicProduct(id);
   if (!product || !product.active) notFound();
 
-  const productUrl = `${siteUrl}/product/${encodeURIComponent(product.id)}`;
+  const productUrl = `${SITE_URL}/product/${encodeURIComponent(product.id)}`;
   const productStructuredData = {
     "@context": "https://schema.org",
     "@type": "Product",
