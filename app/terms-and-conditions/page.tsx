@@ -2,8 +2,15 @@ import type { Metadata } from "next";
 import { PolicyPage } from "@/components/policy-page";
 
 export const metadata: Metadata = {
-  title: "Terms & Conditions | Swag Shopping Mall",
+  title: "Terms & Conditions",
   description: "Read the terms for browsing, ordering, payment, delivery, and returns at Swag Shopping Mall.",
+  alternates: { canonical: "/terms-and-conditions" },
+  openGraph: {
+    type: "website",
+    url: "https://swagshoppingmall.com/terms-and-conditions",
+    title: "Terms & Conditions | Swag Shopping Mall",
+    description: "Read the terms for browsing, ordering, payment, delivery, and returns at Swag Shopping Mall.",
+  },
 };
 
 export default function TermsAndConditionsPage() {

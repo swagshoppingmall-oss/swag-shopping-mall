@@ -2,8 +2,15 @@ import type { Metadata } from "next";
 import { PolicyPage } from "@/components/policy-page";
 
 export const metadata: Metadata = {
-  title: "Privacy Policy | Swag Shopping Mall",
+  title: "Privacy Policy",
   description: "Learn how Swag Shopping Mall collects, uses, and protects information when you shop.",
+  alternates: { canonical: "/privacy-policy" },
+  openGraph: {
+    type: "website",
+    url: "https://swagshoppingmall.com/privacy-policy",
+    title: "Privacy Policy | Swag Shopping Mall",
+    description: "Learn how Swag Shopping Mall collects, uses, and protects information when you shop.",
+  },
 };
 
 export default function PrivacyPolicyPage() {
