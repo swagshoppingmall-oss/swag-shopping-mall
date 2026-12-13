@@ -2070,6 +2070,10 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .form-stack label, .form-grid label { display: flex; flex-direction: column; gap: 7px; color: #555f55; font-size: 10px; font-weight: 600; }
 .form-stack input, .form-grid input, .form-grid select, .form-grid textarea { width: 100%; min-height: 40px; border: 1px solid #e6e5de; border-radius: 3px; padding: 0 11px; background: #fff; color: #344239; font-size: 11px; font-weight: 400; }
 .form-stack input::placeholder, .form-grid input::placeholder { color: #aaa99f; }
+.form-stack .policy-consent { display: grid; grid-template-columns: 17px minmax(0,1fr); align-items: start; gap: 9px; color: #777a72; font-size: 10px; font-weight: 400; line-height: 1.65; }
+.form-stack .policy-consent input { width: 16px; min-height: 16px; height: 16px; margin: 1px 0 0; padding: 0; accent-color: var(--forest); cursor: pointer; }
+.policy-consent a { color: var(--forest); font-weight: 700; text-decoration: underline; text-underline-offset: 2px; }
+.policy-consent a:focus-visible { outline-offset: 3px; }
 .form-grid textarea { min-height: 78px; padding-block: 10px; resize: vertical; }
 .form-grid label small { color: #85877e; font-size: 9px; font-weight: 400; line-height: 1.5; }
 .form-submit { width: 100%; margin-top: 2px; }
