@@ -4,7 +4,7 @@ import { FormEvent, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { addDoc, collection, deleteDoc, doc, getDoc, onSnapshot, orderBy, query, serverTimestamp, updateDoc } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
-import { BarChart3, Boxes, Eye, Mail, MapPin, PackageCheck, Pencil, Phone, Plus, Settings, ShoppingBag, Tags, Trash2, UserRound, X } from "lucide-react";
+import { BarChart3, Boxes, CheckCircle2, Download, Eye, FileSpreadsheet, Mail, MapPin, PackageCheck, Pencil, Phone, Plus, Settings, ShoppingBag, Tags, Trash2, UserRound, X } from "lucide-react";
 import { useStore } from "@/components/store-provider";
 import { auth, db, firebaseConfigured, functions } from "@/lib/firebase";
 import type { Product, StoreOrder } from "@/lib/types";
@@ -19,6 +19,68 @@ function isFashionCategory(category: string) {
 
 function defaultSizeOptions(category: string) {
   return /footwear|shoes/i.test(category) ? ["6", "7", "8", "9", "10", "11"] : ["S", "M", "L", "XL", "XXL"];
+}
+
+function getOrderDate(order: StoreOrder) {
+  const createdAt = order.createdAt;
+  const date = createdAt instanceof Date
+    ? createdAt
+    : typeof createdAt === "string"
+      ? new Date(createdAt)
+      : createdAt?.toDate();
+  return date && Number.isFinite(date.getTime()) ? date : null;
+}
+
+function localDateKey(date: Date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function csvCell(value: string | number) {
+  const raw = String(value);
+  const text = typeof value === "string" && /^[\s]*[=+\-@]/.test(raw) ? `'${raw}` : raw;
+  return `"${text.replace(/"/g, '""')}"`;
+}
+
+function downloadDailyCsv(dateKey: string, orders: StoreOrder[]) {
+  const columns = [
+    "Order Date", "Order ID", "Customer", "Email", "Phone", "Delivery Address",
+    "Items", "Subtotal (INR)", "Discount (INR)", "Delivery Fee (INR)", "Total (INR)",
+    "Payment Method", "Payment ID", "Status",
+  ];
+  const rows = orders.map((order) => {
+    const address = order.address;
+    const amount = (paise: number) => (paise / 100).toFixed(2);
+    const items = order.items.map((item) => `${item.quantity} x ${item.name}${item.option ? ` (${item.option})` : ""}`).join("; ");
+    const addressText = address
+      ? [address.line1, address.city, address.state, address.pincode].filter(Boolean).join(", ")
+      : "";
+    return [
+      dateKey,
+      order.id,
+      address?.name ?? "",
+      order.customerEmail ?? "",
+      address?.phone ?? "",
+      addressText,
+      items,
+      amount(order.subtotal ?? order.total),
+      amount(order.discount ?? 0),
+      amount(order.deliveryFee ?? 0),
+      amount(order.total),
+      order.payment?.method ?? "",
+      order.payment?.paymentId ?? "",
+      order.status,
+    ].map(csvCell).join(",");
+  });
+  const csv = [columns.map(csvCell).join(","), ...rows].join("\r\n");
+  const url = URL.createObjectURL(new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" }));
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = `swag-shopping-mall-orders-${dateKey}.csv`;
+  anchor.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 type SizeVariantRow = { option: string; price: string; stock: string };
@@ -42,7 +104,7 @@ export default function AdminPage() {
   } = useStore();
   const [liveOrders, setLiveOrders] = useState<StoreOrder[]>([]);
   const orders = demoLoginEnabled && user?.isDemo ? demoOrders : liveOrders;
-  const [activeTab, setActiveTab] = useState<"overview" | "products" | "orders" | "settings" | "categories">("overview");
+  const [activeTab, setActiveTab] = useState<"overview" | "products" | "categories" | "orders" | "reports" | "settings">("overview");
   const [editing, setEditing] = useState<Product | null>(null);
   const [selectedOrder, setSelectedOrder] = useState<StoreOrder | null>(null);
   const [adding, setAdding] = useState(false);
@@ -53,6 +115,7 @@ export default function AdminPage() {
   const [categoryImage, setCategoryImage] = useState("");
   const [editingCategory, setEditingCategory] = useState<string | null>(null);
   const [categoryBusy, setCategoryBusy] = useState(false);
+  const [statusBusyId, setStatusBusyId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isAdmin || !firebaseConfigured || user?.isDemo) return;
@@ -64,12 +127,18 @@ export default function AdminPage() {
   const metrics = useMemo(() => {
     const paid = orders.filter((order) => order.status !== "cancelled");
     const revenue = paid.reduce((total, order) => total + order.total, 0);
+    const deliveredItems = orders
+      .filter((order) => order.status === "delivered")
+      .reduce((total, order) => total + order.items.reduce((quantity, item) => quantity + item.quantity, 0), 0);
+    const pendingItems = orders
+      .filter((order) => order.status !== "delivered" && order.status !== "cancelled")
+      .reduce((total, order) => total + order.items.reduce((quantity, item) => quantity + item.quantity, 0), 0);
     const sales = new Map<string, { name: string; quantity: number }>();
     const today = new Date();
     const weeklySales = Array.from({ length: 7 }, (_, index) => {
       const date = new Date(today);
       date.setDate(today.getDate() - (6 - index));
-      return { date, key: date.toISOString().slice(0, 10), revenue: 0 };
+      return { date, key: localDateKey(date), revenue: 0 };
     });
     const weeklySalesByDate = new Map(weeklySales.map((day) => [day.key, day]));
     paid.forEach((order) => order.items.forEach((item) => {
@@ -78,23 +147,43 @@ export default function AdminPage() {
       sales.set(item.productId, previous);
     }));
     paid.forEach((order) => {
-      const createdAt = order.createdAt;
-      const date = createdAt
-        ? createdAt instanceof Date
-          ? createdAt
-          : typeof createdAt === "string"
-            ? new Date(createdAt)
-            : createdAt.toDate()
-        : null;
-      const day = date && weeklySalesByDate.get(date.toISOString().slice(0, 10));
+      const date = getOrderDate(order);
+      const day = date && weeklySalesByDate.get(localDateKey(date));
       if (day) day.revenue += order.total;
     });
     return {
-      revenue, orderCount: orders.length,
+      revenue, orderCount: orders.length, deliveredItems, pendingItems,
       weeklyRevenue: weeklySales.reduce((total, day) => total + day.revenue, 0),
       weeklySales,
       topProducts: [...sales.values()].sort((a, b) => b.quantity - a.quantity).slice(0, 5),
     };
+  }, [orders]);
+
+  const dailyReports = useMemo(() => {
+    const reports = new Map<string, { dateKey: string; orders: StoreOrder[]; revenue: number; items: number; delivered: number; cancelled: number }>();
+    for (const order of orders) {
+      const date = getOrderDate(order);
+      if (!date) continue;
+      const dateKey = localDateKey(date);
+      let report = reports.get(dateKey);
+      if (!report) {
+        report = { dateKey, orders: [], revenue: 0, items: 0, delivered: 0, cancelled: 0 };
+        reports.set(dateKey, report);
+      }
+      report.orders.push(order);
+      if (order.status === "cancelled") report.cancelled += 1;
+      else {
+        report.revenue += order.total;
+        report.items += order.items.reduce((quantity, item) => quantity + item.quantity, 0);
+      }
+      if (order.status === "delivered") report.delivered += 1;
+    }
+
+    const todayKey = localDateKey(new Date());
+    if (!reports.has(todayKey)) reports.set(todayKey, {
+      dateKey: todayKey, orders: [], revenue: 0, items: 0, delivered: 0, cancelled: 0,
+    });
+    return [...reports.values()].sort((first, second) => second.dateKey.localeCompare(first.dateKey));
   }, [orders]);
 
   async function saveProduct(event: FormEvent<HTMLFormElement>) {
@@ -201,6 +290,7 @@ export default function AdminPage() {
 
   async function changeStatus(orderId: string, status: string) {
     setError("");
+    setStatusBusyId(orderId);
     try {
       if (demoLoginEnabled && user?.isDemo) setDemoOrderStatus(orderId, status);
       else {
@@ -208,6 +298,12 @@ export default function AdminPage() {
         await updateStatus({ orderId, status });
       }
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Order status could not be updated."); }
+    finally { setStatusBusyId(null); }
+  }
+
+  async function confirmDelivery(order: StoreOrder) {
+    if (!window.confirm(`Confirm that order #${order.id.slice(-9).toUpperCase()} has been delivered?`)) return;
+    await changeStatus(order.id, "delivered");
   }
 
   async function updateCashOnDelivery(enabled: boolean) {
@@ -257,11 +353,12 @@ export default function AdminPage() {
   }
 
   if (!user || !isAdmin) return <div className="shell page-shell"><div className="empty-state"><span className="admin-lock">✳</span><h2>Admin studio.</h2><p>{!user ? "Sign in with an administrator account to manage Swag Shopping Mall." : "This account doesn't have administrator access."}</p><Link href={!user ? "/login" : "/"} className="button button-dark">{!user ? "Sign in" : "Back to shop"}</Link></div></div>;
-  return <div className="admin-shell"><aside className="admin-sidebar"><Link href="/" className="brand"><span className="brand-mark">S</span><span>Swag Shopping Mall</span></Link><span className="admin-eyebrow">ADMIN STUDIO</span>{(["overview", "products", "categories", "orders", "settings"] as const).map((tab) => <button key={tab} type="button" aria-pressed={activeTab === tab} className={`admin-nav ${activeTab === tab ? "active" : ""}`} onClick={() => setActiveTab(tab)}>{tab === "overview" ? <BarChart3 size={18} /> : tab === "products" ? <Boxes size={18} /> : tab === "orders" ? <ShoppingBag size={18} /> : tab === "categories" ? <Tags size={18} /> : <Settings size={18} />}{tab[0].toUpperCase() + tab.slice(1)}</button>)}<Link href="/" className="admin-back">← Back to storefront</Link></aside>
-    <main className="admin-main"><div className="admin-topbar"><div><span className="eyebrow">YOUR SWAG SHOPPING MALL, AT A GLANCE</span><h1>{activeTab === "overview" ? "A good day to grow." : activeTab === "products" ? "Your shelves." : activeTab === "orders" ? "The journey home." : activeTab === "categories" ? "Your collections." : "Store settings."}</h1></div><span className="admin-user"><span className="admin-avatar">{(user.displayName ?? user.email ?? "A")[0].toUpperCase()}</span>{user.displayName ?? user.email}</span></div>
+  const tabs = ["overview", "products", "categories", "orders", "reports", "settings"] as const;
+  return <div className="admin-shell"><aside className="admin-sidebar"><Link href="/" className="brand"><span className="brand-mark">S</span><span>Swag Shopping Mall</span></Link><span className="admin-eyebrow">ADMIN STUDIO</span>{tabs.map((tab) => <button key={tab} type="button" aria-pressed={activeTab === tab} className={`admin-nav ${activeTab === tab ? "active" : ""}`} onClick={() => setActiveTab(tab)}>{tab === "overview" ? <BarChart3 size={18} /> : tab === "products" ? <Boxes size={18} /> : tab === "orders" ? <ShoppingBag size={18} /> : tab === "categories" ? <Tags size={18} /> : tab === "reports" ? <FileSpreadsheet size={18} /> : <Settings size={18} />}{tab[0].toUpperCase() + tab.slice(1)}</button>)}<Link href="/" className="admin-back">← Back to storefront</Link></aside>
+    <main className="admin-main"><div className="admin-topbar"><div><span className="eyebrow">{activeTab === "reports" ? "SALES, ORGANIZED BY ORDER DATE" : "YOUR SWAG SHOPPING MALL, AT A GLANCE"}</span><h1>{activeTab === "overview" ? "A good day to grow." : activeTab === "products" ? "Your shelves." : activeTab === "orders" ? "The journey home." : activeTab === "categories" ? "Your collections." : activeTab === "reports" ? "Daily reports." : "Store settings."}</h1></div><span className="admin-user"><span className="admin-avatar">{(user.displayName ?? user.email ?? "A")[0].toUpperCase()}</span>{user.displayName ?? user.email}</span></div>
       {demoLoginEnabled && user.isDemo && <div className="demo-catalog-note"><span>✦</span><p><strong>Demo admin workspace.</strong> Changes to products and order statuses are saved only in this browser.</p></div>}
       {error && <p className="form-error admin-error">{error}</p>}
-      {activeTab === "overview" && <><div className="metric-grid"><Metric icon={<BarChart3 />} label="Total revenue" value={formatPrice(metrics.revenue)} note="From confirmed orders" /><Metric icon={<ShoppingBag />} label="Orders placed" value={String(metrics.orderCount)} note={`${orders.filter((order) => ["confirmed", "processing"].includes(order.status)).length} need attention`} /><Metric icon={<PackageCheck />} label="Items listed" value={String(products.length)} note={`${products.filter((product) => product.stock < 10).length} running low`} /><Metric icon={<BarChart3 />} label="Sales · last 7 days" value={formatPrice(metrics.weeklyRevenue)} note="Rolling seven-day revenue" /></div>
+      {activeTab === "overview" && <><div className="metric-grid"><Metric icon={<BarChart3 />} label="Total revenue" value={formatPrice(metrics.revenue)} note="From confirmed orders" /><DeliveryMetric delivered={metrics.deliveredItems} pending={metrics.pendingItems} activeOrders={orders.filter((order) => order.status !== "delivered" && order.status !== "cancelled").length} /><Metric icon={<PackageCheck />} label="Items listed" value={String(products.length)} note={`${products.filter((product) => product.stock < 10).length} running low`} /><Metric icon={<BarChart3 />} label="Sales · last 7 days" value={formatPrice(metrics.weeklyRevenue)} note="Rolling seven-day revenue" /></div>
         <div className="admin-panels"><section className="admin-panel"><div className="panel-heading"><div><span className="eyebrow">ON THE MOVE</span><h2>Recent orders</h2></div><button onClick={() => setActiveTab("orders")} className="text-link">See all →</button></div>{orders.slice(0, 5).length ? orders.slice(0, 5).map((order) => <div className="recent-order" key={order.id}><span className="recent-order-icon"><ShoppingBag size={16} /></span><span><strong>{order.address?.name ?? "Customer"}</strong><small>#{order.id.slice(-8).toUpperCase()} · {order.items.length} items</small></span><b>{formatPrice(order.total)}</b><span className={`order-status status-${order.status}`}>{order.status}</span></div>) : <p className="admin-empty">Your first order is just around the corner.</p>}</section><section className="admin-panel"><div className="panel-heading"><div><span className="eyebrow">CUSTOMER FAVOURITES</span><h2>Top-selling products</h2></div></div>{metrics.topProducts.length ? metrics.topProducts.map((item, index) => <div className="top-product" key={item.name}><span className="top-rank">0{index + 1}</span><strong>{item.name}</strong><span>{item.quantity} sold</span></div>) : <p className="admin-empty">The bestsellers will show up after your first sale.</p>}</section></div>
         <section className="admin-panel sales-panel"><div className="panel-heading"><div><span className="eyebrow">A WEEK IN THE MAKING</span><h2>Revenue, day by day</h2></div><strong>{formatPrice(metrics.weeklyRevenue)}</strong></div><div className="sales-chart">{metrics.weeklySales.map((day) => { const peak = Math.max(...metrics.weeklySales.map((item) => item.revenue), 1); return <div className="sales-day" key={day.key}><span>{day.revenue ? formatPrice(day.revenue) : "—"}</span><div className="sales-bar-track"><i style={{ height: `${Math.max(day.revenue ? day.revenue / peak * 100 : 0, 3)}%` }} /></div><small>{day.date.toLocaleDateString("en-IN", { weekday: "short" })}</small></div>; })}</div></section></>}
       {activeTab === "products" && (
@@ -310,7 +407,30 @@ export default function AdminPage() {
           <span className="table-actions"><button disabled={categoryBusy} aria-label={`Edit ${name}`} onClick={() => { setEditingCategory(name); setCategoryName(name); setCategoryImage(categoryImages[name] ?? ""); }}><Pencil size={16} /></button><button disabled={categoryBusy} aria-label={`Delete ${name}`} onClick={() => removeCategory(name)}><Trash2 size={16} /></button></span>
         </div>)}</div>
       </section>}
-      {activeTab === "orders" && <section className="admin-panel admin-table-panel"><div className="panel-heading"><div><span className="eyebrow">CUSTOMER ORDERS</span><h2>{orders.length} orders</h2></div></div><div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>Order / customer</th><th>Items</th><th>Order total</th><th>Status</th><th>Manage</th></tr></thead><tbody>{orders.map((order) => <tr key={order.id}><td><span className="table-customer"><strong>{order.address?.name ?? "Customer"}</strong><small>#{order.id.slice(-9).toUpperCase()} · {order.address?.city}</small></span></td><td>{order.items.map((item) => `${item.quantity} × ${item.name}${item.option ? ` · Size ${item.option}` : ""}`).join(", ")}</td><td>{formatPrice(order.total)}</td><td><span className={`order-status status-${order.status}`}>{order.status}</span></td><td><span className="order-manage"><button className="customer-details-button" onClick={() => setSelectedOrder(order)}><Eye size={14} /> Customer details</button><select className="status-select" aria-label="Update order status" value={order.status} onChange={(event) => changeStatus(order.id, event.target.value)}>{["confirmed", "processing", "shipped", "delivered", "cancelled"].map((status) => <option key={status}>{status}</option>)}</select></span></td></tr>)}</tbody></table></div></section>}
+      {activeTab === "orders" && <section className="admin-panel admin-table-panel"><div className="panel-heading"><div><span className="eyebrow">CUSTOMER ORDERS</span><h2>{orders.length} orders</h2></div></div><div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>Order / customer</th><th>Items</th><th>Order total</th><th>Status</th><th>Manage</th></tr></thead><tbody>{orders.map((order) => <tr key={order.id}><td><span className="table-customer"><strong>{order.address?.name ?? "Customer"}</strong><small>#{order.id.slice(-9).toUpperCase()} · {order.address?.city}</small></span></td><td>{order.items.map((item) => `${item.quantity} × ${item.name}${item.option ? ` · Size ${item.option}` : ""}`).join(", ")}</td><td>{formatPrice(order.total)}</td><td><span className={`order-status status-${order.status}`}>{order.status}</span></td><td><span className="order-manage"><button className="customer-details-button" onClick={() => setSelectedOrder(order)}><Eye size={14} /> Customer details</button><select className="status-select" aria-label="Update order status" value={order.status} disabled={statusBusyId !== null} onChange={(event) => changeStatus(order.id, event.target.value)}>{["confirmed", "processing", "shipped", "delivered", "cancelled"].map((status) => <option key={status}>{status}</option>)}</select>{order.status !== "delivered" && order.status !== "cancelled" && <button type="button" className="confirm-delivery-button" disabled={statusBusyId !== null} onClick={() => confirmDelivery(order)}><CheckCircle2 size={14} /> {statusBusyId === order.id ? "Updating..." : "Confirm delivered"}</button>}</span></td></tr>)}</tbody></table></div></section>}
+      {activeTab === "reports" && <section className="admin-panel admin-table-panel daily-reports-panel">
+        <div className="panel-heading">
+          <div><span className="eyebrow">ORDER-DATE SUMMARY</span><h2>{dailyReports.length} daily reports</h2><p>Revenue excludes cancelled orders. Export any date as a CSV spreadsheet.</p></div>
+          <span className="daily-report-count"><FileSpreadsheet size={16} /> {orders.length} total orders</span>
+        </div>
+        <div className="admin-table-wrap">
+          <table className="admin-table daily-reports-table">
+            <thead><tr><th>Order date</th><th>Orders</th><th>Items sold</th><th>Revenue</th><th>Delivered</th><th>Cancelled</th><th>Export</th></tr></thead>
+            <tbody>{dailyReports.map((report) => (
+              <tr key={report.dateKey}>
+                <td><strong className="daily-report-date">{new Date(`${report.dateKey}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}</strong>{report.dateKey === localDateKey(new Date()) && <small className="daily-report-today">Today</small>}</td>
+                <td>{report.orders.length}</td>
+                <td>{report.items}</td>
+                <td><strong>{formatPrice(report.revenue)}</strong></td>
+                <td><span className="report-status-good">{report.delivered}</span></td>
+                <td><span className={report.cancelled ? "report-status-cancelled" : ""}>{report.cancelled}</span></td>
+                <td><button type="button" className="daily-report-export" disabled={!report.orders.length} onClick={() => downloadDailyCsv(report.dateKey, report.orders)}><Download size={14} /> Export CSV</button></td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>
+        <p className="daily-report-footnote">Each export includes order IDs, customer and delivery details, item quantities, payment references, status, and INR totals for that date.</p>
+      </section>}
       {activeTab === "settings" && <section className="admin-panel"><div className="panel-heading"><div><span className="eyebrow">CHECKOUT OPTIONS</span><h2>Payment methods</h2></div></div><div className="payment-setting"><div><strong>Cash on delivery</strong><p>Allow customers to pay in cash when their order is delivered. This setting is disabled by default.</p><small>Status: {cashOnDeliveryEnabled ? "Enabled" : "Disabled"}</small></div><button type="button" className={`payment-setting-toggle ${cashOnDeliveryEnabled ? "enabled" : ""}`} role="switch" aria-checked={cashOnDeliveryEnabled} aria-label="Enable cash on delivery" disabled={settingsBusy} onClick={() => updateCashOnDelivery(!cashOnDeliveryEnabled)}><span /></button></div></section>}
     </main>
     {adding && <ProductModal product={editing} categories={categories} busy={busy} onClose={() => { setAdding(false); setEditing(null); }} onSubmit={saveProduct} />}
@@ -342,6 +462,18 @@ function parseSpecifications(value: string): Record<string, string> {
 
 function Metric({ icon, label, value, note }: { icon: React.ReactNode; label: string; value: string; note: string }) {
   return <article className="metric-card"><div className="metric-icon">{icon}</div><span>{label}</span><strong>{value}</strong><small>{note}</small></article>;
+}
+
+function DeliveryMetric({ delivered, pending, activeOrders }: { delivered: number; pending: number; activeOrders: number }) {
+  return <article className="metric-card delivery-metric-card">
+    <div className="metric-icon"><PackageCheck size={16} /></div>
+    <span>Delivery progress</span>
+    <div className="delivery-metric-counts">
+      <div><strong>{delivered}</strong><small>Items delivered</small></div>
+      <div><strong>{pending}</strong><small>Items pending</small></div>
+    </div>
+    <small>{activeOrders} active {activeOrders === 1 ? "order" : "orders"} · cancelled excluded</small>
+  </article>;
 }
 
 function ProductModal({ product, categories, busy, onClose, onSubmit }: { product: Product | null; categories: string[]; busy: boolean; onClose: () => void; onSubmit: (event: FormEvent<HTMLFormElement>) => void }) {

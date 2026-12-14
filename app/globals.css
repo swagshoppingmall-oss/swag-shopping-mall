@@ -2201,6 +2201,11 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .metric-card > span { color: #84877e; font-size: 9px; }
 .metric-card > strong { margin: 5px 0; color: #35443a; font-size: 20px; }
 .metric-card > small { color: #989a91; font-size: 8px; }
+.delivery-metric-counts { display: grid; width: 100%; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; margin: 2px 0 7px; }
+.delivery-metric-counts > div { display: flex; min-width: 0; flex-direction: column; gap: 3px; }
+.delivery-metric-counts > div + div { border-left: 1px solid #eeece6; padding-left: 10px; }
+.delivery-metric-counts strong { color: #35443a; font-size: 19px; line-height: 1; }
+.delivery-metric-counts small { color: #777d74; font-size: 8px; white-space: nowrap; }
 .admin-panels { display: grid; grid-template-columns: 1.25fr .75fr; gap: 16px; margin-top: 17px; }
 .admin-panel { min-width: 0; border: 1px solid #e9e8e1; border-radius: 4px; padding: 20px; background: #fffefa; }
 .panel-heading { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 17px; }
@@ -2226,6 +2231,22 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .sales-bar-track { display: flex; width: 100%; height: 112px; align-items: flex-end; justify-content: center; }
 .sales-bar-track i { width: min(30px,65%); min-height: 3px; border-radius: 3px 3px 0 0; background: #8c9d89; }
 .sales-day small { margin-bottom: 8px; color: #83877e; font-size: 8px; }
+.daily-reports-panel { margin-top: 7px; }
+.daily-reports-panel .panel-heading { align-items: flex-start; }
+.daily-reports-panel .panel-heading p { margin: 7px 0 0; color: #888b82; font-size: 10px; }
+.daily-report-count { display: inline-flex; align-items: center; gap: 7px; border: 1px solid #e8e4da; border-radius: 999px; padding: 8px 11px; color: #626d61; font-size: 9px; white-space: nowrap; }
+.daily-reports-table { min-width: 670px; }
+.daily-report-date { color: #465348; font-size: 10px; }
+.daily-report-today { display: block; margin-top: 4px; color: #7a62bd; font-size: 8px; }
+.report-status-good { color: #548358; font-weight: 650; }
+.report-status-cancelled { color: #b36350; font-weight: 650; }
+.daily-report-export, .confirm-delivery-button { display: inline-flex; min-height: 31px; align-items: center; justify-content: center; gap: 5px; border: 1px solid #ded6f1; border-radius: 6px; padding: 0 9px; background: #f7f4ff; color: #5d48a6; font-size: 8px; font-weight: 700; white-space: nowrap; cursor: pointer; transition: background .18s ease, border-color .18s ease, transform .18s ease; }
+.daily-report-export:hover:not(:disabled) { transform: translateY(-1px); border-color: #b7a9df; background: #eee9fb; }
+.daily-report-export:disabled, .confirm-delivery-button:disabled { cursor: not-allowed; opacity: .45; }
+.daily-report-footnote { margin: 13px 0 0; color: #898b82; font-size: 9px; line-height: 1.6; }
+.order-manage { flex-wrap: wrap; }
+.confirm-delivery-button { border-color: #d7e8d4; background: #f1f8ef; color: #4a784d; }
+.confirm-delivery-button:hover:not(:disabled) { transform: translateY(-1px); border-color: #a7c8a4; background: #e8f4e5; }
 .admin-table-panel { margin-top: 7px; }
 .admin-add { min-height: 35px; font-size: 10px; }
 .admin-table-wrap { overflow-x: auto; }
@@ -2423,7 +2444,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .order-confirmation-actions { flex-direction: column; }
   .order-confirmation-actions .button { justify-content: center; }
   .admin-shell { display: block; }
-  .admin-sidebar { position: sticky; z-index: 10; top: 0; display: grid; height: auto; grid-template-columns: repeat(5, minmax(0, 1fr)); align-items: stretch; gap: 0 4px; border-right: 0; border-bottom: 1px solid #e7e6df; padding: 10px 14px 8px; background: rgba(253, 252, 249, .96); box-shadow: 0 6px 18px #2e352a0a; backdrop-filter: blur(12px); }
+  .admin-sidebar { position: sticky; z-index: 10; top: 0; display: grid; height: auto; grid-template-columns: repeat(6, minmax(0, 1fr)); align-items: stretch; gap: 0 4px; border-right: 0; border-bottom: 1px solid #e7e6df; padding: 10px 14px 8px; background: rgba(253, 252, 249, .96); box-shadow: 0 6px 18px #2e352a0a; backdrop-filter: blur(12px); }
   .admin-sidebar > .brand { grid-column: 1 / -1; margin: 0 0 10px; font-size: 16px; }
   .admin-sidebar .brand-mark { width: 30px; height: 30px; }
   .admin-eyebrow, .admin-back { display: none; }
@@ -3221,6 +3242,8 @@ body {
   .customer-order-item > img, .customer-order-item-image { width: 42px; height: 42px; }
   .customer-order-item-total { font-size: 9px; }
   .order-manage { align-items: flex-start; flex-direction: column; }
+  .daily-reports-panel .panel-heading { flex-direction: column; }
+  .daily-report-count { align-self: flex-start; }
 }
 
 /* High-impact storefront art direction: market-night hero, juicy color, soft motion. */
