@@ -11,9 +11,17 @@ import { doc, serverTimestamp, setDoc } from "firebase/firestore";
 import { useStore } from "@/components/store-provider";
 import { DEMO_ADMIN, DEMO_CUSTOMER } from "@/lib/demo-auth";
 
+function localDateInputValue(date: Date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
 export default function LoginPage() {
   const [mode, setMode] = useState<"login" | "signup">("login");
   const [name, setName] = useState("");
+  const [dateOfBirth, setDateOfBirth] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -21,6 +29,7 @@ export default function LoginPage() {
   const router = useRouter();
   const { user, demoLoginEnabled, signInDemo } = useStore();
   const [returnTo, setReturnTo] = useState("/");
+  const maxDateOfBirth = localDateInputValue(new Date());
 
   useEffect(() => {
     const next = new URLSearchParams(window.location.search).get("next");
@@ -45,7 +54,7 @@ export default function LoginPage() {
       if (mode === "signup") {
         const credential = await createUserWithEmailAndPassword(auth, email, password);
         await updateProfile(credential.user, { displayName: name });
-        await setDoc(doc(db, "users", credential.user.uid), { name, email, role: "customer", createdAt: serverTimestamp() });
+        await setDoc(doc(db, "users", credential.user.uid), { name, email, dateOfBirth, role: "customer", createdAt: serverTimestamp() });
         router.replace(returnTo);
       } else {
         const credential = await signInWithEmailAndPassword(auth, email, password);
@@ -72,7 +81,10 @@ export default function LoginPage() {
       <div className="demo-account-choice"><span>Manage the demo shop</span><dl><div><dt>Email</dt><dd>{DEMO_ADMIN.email}</dd></div><div><dt>Password</dt><dd>{DEMO_ADMIN.password}</dd></div></dl><button type="button" onClick={() => { setEmail(DEMO_ADMIN.email); setPassword(DEMO_ADMIN.password); setError(""); }}>Use demo admin</button></div>
     </div>}
     <form onSubmit={handleAuth} className="form-stack">
-      {mode === "signup" && <label>Your name<input required value={name} onChange={(event) => setName(event.target.value)} placeholder="How should we call you?" /></label>}
+      {mode === "signup" && <>
+        <label>Your name<input required autoComplete="name" value={name} onChange={(event) => setName(event.target.value)} placeholder="How should we call you?" /></label>
+        <label>Date of birth<input required type="date" autoComplete="bday" max={maxDateOfBirth} value={dateOfBirth} onChange={(event) => setDateOfBirth(event.target.value)} /></label>
+      </>}
       <label>Email address<input required type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" /></label>
       <label>Password<input required type="password" minLength={6} autoComplete={mode === "login" ? "current-password" : "new-password"} value={password} onChange={(event) => setPassword(event.target.value)} placeholder="At least 6 characters" /></label>
       <label className="policy-consent">

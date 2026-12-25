@@ -2,9 +2,9 @@
 
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { addDoc, collection, deleteDoc, doc, getDoc, onSnapshot, orderBy, query, serverTimestamp, updateDoc } from "firebase/firestore";
+import { addDoc, collection, deleteDoc, doc, getDoc, onSnapshot, orderBy, query, serverTimestamp, setDoc, updateDoc } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
-import { BarChart3, Boxes, CheckCircle2, Download, Eye, FileSpreadsheet, Mail, MapPin, PackageCheck, Pencil, Phone, Plus, Settings, ShoppingBag, Tags, Trash2, UserRound, X } from "lucide-react";
+import { BarChart3, Boxes, CalendarDays, CheckCircle2, Download, Eye, FileSpreadsheet, Mail, MapPin, PackageCheck, Pencil, Phone, Plus, Settings, ShoppingBag, Tags, TicketPercent, Trash2, UserRound, X } from "lucide-react";
 import { useStore } from "@/components/store-provider";
 import { auth, db, firebaseConfigured, functions } from "@/lib/firebase";
 import type { Product, StoreOrder } from "@/lib/types";
@@ -84,6 +84,7 @@ function downloadDailyCsv(dateKey: string, orders: StoreOrder[]) {
 }
 
 type SizeVariantRow = { option: string; price: string; stock: string };
+type AdminCoupon = { id: string; name: string; type: "percent"; value: number; minOrder: number; maxDiscount?: number; active: boolean };
 
 function initialSizeVariants(product: Product | null, category: string): SizeVariantRow[] {
   const options = product?.sizeOptions?.length ? product.sizeOptions : defaultSizeOptions(category);
@@ -99,12 +100,12 @@ function initialSizeVariants(product: Product | null, category: string): SizeVar
 export default function AdminPage() {
   const {
     user, isAdmin, products, categories, categoryImages, saveCategory, deleteCategory, orders: demoOrders, demoLoginEnabled,
-    cashOnDeliveryEnabled, setCashOnDeliveryEnabled,
+    cashOnDeliveryEnabled, setCashOnDeliveryEnabled, deliveryChargesEnabled, setDeliveryChargesEnabled,
     saveDemoProduct, deleteDemoProduct, setDemoOrderStatus,
   } = useStore();
   const [liveOrders, setLiveOrders] = useState<StoreOrder[]>([]);
   const orders = demoLoginEnabled && user?.isDemo ? demoOrders : liveOrders;
-  const [activeTab, setActiveTab] = useState<"overview" | "products" | "categories" | "orders" | "reports" | "settings">("overview");
+  const [activeTab, setActiveTab] = useState<"overview" | "products" | "categories" | "orders" | "reports" | "coupons" | "settings">("overview");
   const [editing, setEditing] = useState<Product | null>(null);
   const [selectedOrder, setSelectedOrder] = useState<StoreOrder | null>(null);
   const [adding, setAdding] = useState(false);
@@ -116,6 +117,13 @@ export default function AdminPage() {
   const [editingCategory, setEditingCategory] = useState<string | null>(null);
   const [categoryBusy, setCategoryBusy] = useState(false);
   const [statusBusyId, setStatusBusyId] = useState<string | null>(null);
+  const [liveCoupons, setLiveCoupons] = useState<AdminCoupon[]>([]);
+  const [demoCoupons, setDemoCoupons] = useState<AdminCoupon[]>([]);
+  const [couponCode, setCouponCode] = useState("");
+  const [couponDiscount, setCouponDiscount] = useState("");
+  const [couponMinimum, setCouponMinimum] = useState("");
+  const [couponBusy, setCouponBusy] = useState(false);
+  const coupons = demoLoginEnabled && user?.isDemo ? demoCoupons : liveCoupons;
 
   useEffect(() => {
     if (!isAdmin || !firebaseConfigured || user?.isDemo) return;
@@ -123,6 +131,26 @@ export default function AdminPage() {
       setLiveOrders(snapshot.docs.map((item) => ({ id: item.id, ...item.data() } as StoreOrder)));
     }, (cause) => setError(cause.message));
   }, [isAdmin, user]);
+
+  useEffect(() => {
+    if (!isAdmin) return;
+    if (user?.isDemo && demoLoginEnabled) {
+      try {
+        const saved = localStorage.getItem("bazaar-demo-coupons");
+        setDemoCoupons(saved ? JSON.parse(saved) as AdminCoupon[] : []);
+      } catch {
+        setError("Saved demo coupon data could not be loaded.");
+      }
+      return;
+    }
+    if (!firebaseConfigured) return;
+    return onSnapshot(collection(db, "coupons"), (snapshot) => {
+      setLiveCoupons(snapshot.docs.map((item) => ({
+        id: item.id,
+        ...item.data(),
+      } as AdminCoupon)).sort((first, second) => first.id.localeCompare(second.id)));
+    }, (cause) => setError(cause.message));
+  }, [demoLoginEnabled, isAdmin, user]);
 
   const metrics = useMemo(() => {
     const paid = orders.filter((order) => order.status !== "cancelled");
@@ -306,6 +334,98 @@ export default function AdminPage() {
     await changeStatus(order.id, "delivered");
   }
 
+  async function saveCoupon(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError("");
+    const name = couponCode.trim();
+    const id = name.toUpperCase();
+    const value = Number(couponDiscount);
+    const minOrder = Number(couponMinimum || 0);
+    if (!/^[A-Z0-9_-]{1,40}$/.test(id)) {
+      setError("Use 1–40 letters, numbers, hyphens, or underscores for the coupon code.");
+      return;
+    }
+    if (!Number.isFinite(value) || value <= 0 || value > 100) {
+      setError("Enter a discount percentage greater than 0 and no more than 100.");
+      return;
+    }
+    if (!Number.isFinite(minOrder) || minOrder < 0) {
+      setError("Enter a valid minimum purchase amount.");
+      return;
+    }
+
+    setCouponBusy(true);
+    try {
+      const coupon: AdminCoupon = {
+        id,
+        name,
+        type: "percent",
+        value,
+        minOrder: Math.round(minOrder * 100),
+        active: true,
+      };
+      if (user?.isDemo && demoLoginEnabled) {
+        const nextCoupons = [...demoCoupons.filter((item) => item.id !== id), coupon].sort((first, second) => first.id.localeCompare(second.id));
+        localStorage.setItem("bazaar-demo-coupons", JSON.stringify(nextCoupons));
+        setDemoCoupons(nextCoupons);
+      } else {
+        if (!firebaseConfigured) throw new Error("Connect Firebase before managing coupons.");
+        await setDoc(doc(db, "coupons", id), {
+          name,
+          type: "percent",
+          value,
+          minOrder: coupon.minOrder,
+          active: true,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      setCouponCode("");
+      setCouponDiscount("");
+      setCouponMinimum("");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Coupon could not be saved.");
+    } finally {
+      setCouponBusy(false);
+    }
+  }
+
+  async function setCouponActive(coupon: AdminCoupon, active: boolean) {
+    setError("");
+    setCouponBusy(true);
+    try {
+      if (user?.isDemo && demoLoginEnabled) {
+        const nextCoupons = demoCoupons.map((item) => item.id === coupon.id ? { ...item, active } : item);
+        localStorage.setItem("bazaar-demo-coupons", JSON.stringify(nextCoupons));
+        setDemoCoupons(nextCoupons);
+      } else {
+        await updateDoc(doc(db, "coupons", coupon.id), { active, updatedAt: serverTimestamp() });
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Coupon status could not be updated.");
+    } finally {
+      setCouponBusy(false);
+    }
+  }
+
+  async function removeCoupon(coupon: AdminCoupon) {
+    if (!window.confirm(`Delete coupon ${coupon.name || coupon.id}?`)) return;
+    setError("");
+    setCouponBusy(true);
+    try {
+      if (user?.isDemo && demoLoginEnabled) {
+        const nextCoupons = demoCoupons.filter((item) => item.id !== coupon.id);
+        localStorage.setItem("bazaar-demo-coupons", JSON.stringify(nextCoupons));
+        setDemoCoupons(nextCoupons);
+      } else {
+        await deleteDoc(doc(db, "coupons", coupon.id));
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Coupon could not be deleted.");
+    } finally {
+      setCouponBusy(false);
+    }
+  }
+
   async function updateCashOnDelivery(enabled: boolean) {
     setError("");
     setSettingsBusy(true);
@@ -313,6 +433,18 @@ export default function AdminPage() {
       await setCashOnDeliveryEnabled(enabled);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Payment settings could not be updated.");
+    } finally {
+      setSettingsBusy(false);
+    }
+  }
+
+  async function updateDeliveryCharges(enabled: boolean) {
+    setError("");
+    setSettingsBusy(true);
+    try {
+      await setDeliveryChargesEnabled(enabled);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Delivery settings could not be updated.");
     } finally {
       setSettingsBusy(false);
     }
@@ -353,10 +485,10 @@ export default function AdminPage() {
   }
 
   if (!user || !isAdmin) return <div className="shell page-shell"><div className="empty-state"><span className="admin-lock">✳</span><h2>Admin studio.</h2><p>{!user ? "Sign in with an administrator account to manage Swag Shopping Mall." : "This account doesn't have administrator access."}</p><Link href={!user ? "/login" : "/"} className="button button-dark">{!user ? "Sign in" : "Back to shop"}</Link></div></div>;
-  const tabs = ["overview", "products", "categories", "orders", "reports", "settings"] as const;
-  return <div className="admin-shell"><aside className="admin-sidebar"><Link href="/" className="brand"><span className="brand-mark">S</span><span>Swag Shopping Mall</span></Link><span className="admin-eyebrow">ADMIN STUDIO</span>{tabs.map((tab) => <button key={tab} type="button" aria-pressed={activeTab === tab} className={`admin-nav ${activeTab === tab ? "active" : ""}`} onClick={() => setActiveTab(tab)}>{tab === "overview" ? <BarChart3 size={18} /> : tab === "products" ? <Boxes size={18} /> : tab === "orders" ? <ShoppingBag size={18} /> : tab === "categories" ? <Tags size={18} /> : tab === "reports" ? <FileSpreadsheet size={18} /> : <Settings size={18} />}{tab[0].toUpperCase() + tab.slice(1)}</button>)}<Link href="/" className="admin-back">← Back to storefront</Link></aside>
-    <main className="admin-main"><div className="admin-topbar"><div><span className="eyebrow">{activeTab === "reports" ? "SALES, ORGANIZED BY ORDER DATE" : "YOUR SWAG SHOPPING MALL, AT A GLANCE"}</span><h1>{activeTab === "overview" ? "A good day to grow." : activeTab === "products" ? "Your shelves." : activeTab === "orders" ? "The journey home." : activeTab === "categories" ? "Your collections." : activeTab === "reports" ? "Daily reports." : "Store settings."}</h1></div><span className="admin-user"><span className="admin-avatar">{(user.displayName ?? user.email ?? "A")[0].toUpperCase()}</span>{user.displayName ?? user.email}</span></div>
-      {demoLoginEnabled && user.isDemo && <div className="demo-catalog-note"><span>✦</span><p><strong>Demo admin workspace.</strong> Changes to products and order statuses are saved only in this browser.</p></div>}
+  const tabs = ["overview", "products", "categories", "orders", "reports", "coupons", "settings"] as const;
+  return <div className="admin-shell"><aside className="admin-sidebar"><Link href="/" className="brand"><span className="brand-mark">S</span><span>Swag Shopping Mall</span></Link><span className="admin-eyebrow">ADMIN STUDIO</span>{tabs.map((tab) => <button key={tab} type="button" aria-pressed={activeTab === tab} className={`admin-nav ${activeTab === tab ? "active" : ""}`} onClick={() => setActiveTab(tab)}>{tab === "overview" ? <BarChart3 size={18} /> : tab === "products" ? <Boxes size={18} /> : tab === "orders" ? <ShoppingBag size={18} /> : tab === "categories" ? <Tags size={18} /> : tab === "reports" ? <FileSpreadsheet size={18} /> : tab === "coupons" ? <TicketPercent size={18} /> : <Settings size={18} />}{tab[0].toUpperCase() + tab.slice(1)}</button>)}<Link href="/" className="admin-back">← Back to storefront</Link></aside>
+    <main className="admin-main"><div className="admin-topbar"><div><span className="eyebrow">{activeTab === "reports" ? "SALES, ORGANIZED BY ORDER DATE" : activeTab === "coupons" ? "OFFERS FOR YOUR CUSTOMERS" : "YOUR SWAG SHOPPING MALL, AT A GLANCE"}</span><h1>{activeTab === "overview" ? "A good day to grow." : activeTab === "products" ? "Your shelves." : activeTab === "orders" ? "The journey home." : activeTab === "categories" ? "Your collections." : activeTab === "reports" ? "Daily reports." : activeTab === "coupons" ? "Coupons & offers." : "Store settings."}</h1></div><span className="admin-user"><span className="admin-avatar">{(user.displayName ?? user.email ?? "A")[0].toUpperCase()}</span>{user.displayName ?? user.email}</span></div>
+      {demoLoginEnabled && user.isDemo && <div className="demo-catalog-note"><span>✦</span><p><strong>Demo admin workspace.</strong> Product, coupon, and order changes are saved only in this browser.</p></div>}
       {error && <p className="form-error admin-error">{error}</p>}
       {activeTab === "overview" && <><div className="metric-grid"><Metric icon={<BarChart3 />} label="Total revenue" value={formatPrice(metrics.revenue)} note="From confirmed orders" /><DeliveryMetric delivered={metrics.deliveredItems} pending={metrics.pendingItems} activeOrders={orders.filter((order) => order.status !== "delivered" && order.status !== "cancelled").length} /><Metric icon={<PackageCheck />} label="Items listed" value={String(products.length)} note={`${products.filter((product) => product.stock < 10).length} running low`} /><Metric icon={<BarChart3 />} label="Sales · last 7 days" value={formatPrice(metrics.weeklyRevenue)} note="Rolling seven-day revenue" /></div>
         <div className="admin-panels"><section className="admin-panel"><div className="panel-heading"><div><span className="eyebrow">ON THE MOVE</span><h2>Recent orders</h2></div><button onClick={() => setActiveTab("orders")} className="text-link">See all →</button></div>{orders.slice(0, 5).length ? orders.slice(0, 5).map((order) => <div className="recent-order" key={order.id}><span className="recent-order-icon"><ShoppingBag size={16} /></span><span><strong>{order.address?.name ?? "Customer"}</strong><small>#{order.id.slice(-8).toUpperCase()} · {order.items.length} items</small></span><b>{formatPrice(order.total)}</b><span className={`order-status status-${order.status}`}>{order.status}</span></div>) : <p className="admin-empty">Your first order is just around the corner.</p>}</section><section className="admin-panel"><div className="panel-heading"><div><span className="eyebrow">CUSTOMER FAVOURITES</span><h2>Top-selling products</h2></div></div>{metrics.topProducts.length ? metrics.topProducts.map((item, index) => <div className="top-product" key={item.name}><span className="top-rank">0{index + 1}</span><strong>{item.name}</strong><span>{item.quantity} sold</span></div>) : <p className="admin-empty">The bestsellers will show up after your first sale.</p>}</section></div>
@@ -431,7 +563,27 @@ export default function AdminPage() {
         </div>
         <p className="daily-report-footnote">Each export includes order IDs, customer and delivery details, item quantities, payment references, status, and INR totals for that date.</p>
       </section>}
-      {activeTab === "settings" && <section className="admin-panel"><div className="panel-heading"><div><span className="eyebrow">CHECKOUT OPTIONS</span><h2>Payment methods</h2></div></div><div className="payment-setting"><div><strong>Cash on delivery</strong><p>Allow customers to pay in cash when their order is delivered. This setting is disabled by default.</p><small>Status: {cashOnDeliveryEnabled ? "Enabled" : "Disabled"}</small></div><button type="button" className={`payment-setting-toggle ${cashOnDeliveryEnabled ? "enabled" : ""}`} role="switch" aria-checked={cashOnDeliveryEnabled} aria-label="Enable cash on delivery" disabled={settingsBusy} onClick={() => updateCashOnDelivery(!cashOnDeliveryEnabled)}><span /></button></div></section>}
+      {activeTab === "coupons" && <section className="admin-panel admin-coupons-panel">
+        <div className="panel-heading"><div><span className="eyebrow">DISCOUNT MANAGEMENT</span><h2>Create a coupon</h2><p>Customers can use the code on purchases at or above the minimum amount.</p></div></div>
+        <form className="coupon-admin-form" onSubmit={saveCoupon}>
+          <label>Coupon name / code<input required maxLength={40} pattern="[A-Za-z0-9_-]+" value={couponCode} placeholder="e.g. Swag10" onChange={(event) => setCouponCode(event.target.value)} /></label>
+          <label>Discount (%)<input required type="number" min="0.01" max="100" step="0.01" value={couponDiscount} placeholder="10" onChange={(event) => setCouponDiscount(event.target.value)} /></label>
+          <label>Minimum purchase (₹)<input required type="number" min="0" step="0.01" value={couponMinimum} placeholder="1000" onChange={(event) => setCouponMinimum(event.target.value)} /></label>
+          <button className="button button-dark" disabled={couponBusy}>{couponBusy ? "Saving..." : <><Plus size={15} /> Save coupon</>}</button>
+        </form>
+        <div className="coupon-admin-list">
+          <div className="coupon-admin-list-heading"><h3>Saved coupons</h3><span>{coupons.length} total</span></div>
+          {coupons.length ? coupons.map((coupon) => <article className={`coupon-admin-row ${coupon.active ? "" : "inactive"}`} key={coupon.id}>
+            <div className="coupon-admin-code"><span className="coupon-admin-icon"><TicketPercent size={17} /></span><span><strong>{coupon.name || coupon.id}</strong><small>{coupon.active ? "Active" : "Paused"} · {coupon.id}</small></span></div>
+            <div className="coupon-admin-value"><strong>{coupon.value}% off</strong><small>Minimum {formatPrice(coupon.minOrder)}</small></div>
+            <div className="coupon-admin-actions">
+              <button type="button" className="coupon-toggle-button" disabled={couponBusy} onClick={() => setCouponActive(coupon, !coupon.active)}>{coupon.active ? "Pause" : "Activate"}</button>
+              <button type="button" className="coupon-delete-button" disabled={couponBusy} aria-label={`Delete ${coupon.name || coupon.id}`} onClick={() => removeCoupon(coupon)}><Trash2 size={15} /></button>
+            </div>
+          </article>) : <p className="admin-empty">No custom coupons yet. Create one above to make an offer available at checkout.</p>}
+        </div>
+      </section>}
+      {activeTab === "settings" && <section className="admin-panel"><div className="panel-heading"><div><span className="eyebrow">CHECKOUT OPTIONS</span><h2>Payment and delivery</h2></div></div><div className="payment-setting"><div><strong>Cash on delivery</strong><p>Allow customers to pay in cash when their order is delivered.</p><small>Status: {cashOnDeliveryEnabled ? "Enabled" : "Disabled"}</small></div><button type="button" className={`payment-setting-toggle ${cashOnDeliveryEnabled ? "enabled" : ""}`} role="switch" aria-checked={cashOnDeliveryEnabled} aria-label="Enable cash on delivery" disabled={settingsBusy} onClick={() => updateCashOnDelivery(!cashOnDeliveryEnabled)}><span /></button></div><div className="payment-setting"><div><strong>Delivery charges</strong><p>When enabled, charge ₹70 on orders below ₹999. Orders of ₹999 or more remain free. Turn this off to make delivery free for all orders.</p><small>Status: {deliveryChargesEnabled ? "Enabled" : "Disabled"}</small></div><button type="button" className={`payment-setting-toggle ${deliveryChargesEnabled ? "enabled" : ""}`} role="switch" aria-checked={deliveryChargesEnabled} aria-label="Enable delivery charges" disabled={settingsBusy} onClick={() => updateDeliveryCharges(!deliveryChargesEnabled)}><span /></button></div></section>}
     </main>
     {adding && <ProductModal product={editing} categories={categories} busy={busy} onClose={() => { setAdding(false); setEditing(null); }} onSubmit={saveProduct} />}
     {selectedOrder && <CustomerDetailsModal order={selectedOrder} onClose={() => setSelectedOrder(null)} />}
@@ -570,29 +722,46 @@ function ProductModal({ product, categories, busy, onClose, onSubmit }: { produc
 
 function CustomerDetailsModal({ order, onClose }: { order: StoreOrder; onClose: () => void }) {
   const [customerEmail, setCustomerEmail] = useState(order.customerEmail ?? "");
-  const [emailError, setEmailError] = useState("");
+  const [customerDateOfBirth, setCustomerDateOfBirth] = useState("");
+  const [profileError, setProfileError] = useState("");
+  const [profileLoaded, setProfileLoaded] = useState(false);
   useEffect(() => {
-    if (customerEmail || !firebaseConfigured || order.userId.startsWith("bazaar-demo-")) return;
+    if (profileLoaded || !firebaseConfigured || order.userId.startsWith("bazaar-demo-")) return;
     let active = true;
     getDoc(doc(db, "users", order.userId)).then((snapshot) => {
-      if (active && snapshot.exists() && typeof snapshot.data().email === "string") {
-        setCustomerEmail(snapshot.data().email);
+      if (active && snapshot.exists()) {
+        const profile = snapshot.data();
+        if (!order.customerEmail && typeof profile.email === "string") setCustomerEmail(profile.email);
+        if (typeof profile.dateOfBirth === "string") setCustomerDateOfBirth(profile.dateOfBirth);
       }
+      if (active) setProfileLoaded(true);
     }).catch((cause: unknown) => {
-      if (active) setEmailError(cause instanceof Error ? cause.message : "Could not load the customer profile.");
+      if (active) {
+        setProfileError(cause instanceof Error ? cause.message : "Could not load the customer profile.");
+        setProfileLoaded(true);
+      }
     });
     return () => { active = false; };
-  }, [customerEmail, order.userId]);
+  }, [order.customerEmail, order.userId, profileLoaded]);
+  const formattedDateOfBirth = customerDateOfBirth
+    ? (() => {
+        const date = new Date(`${customerDateOfBirth}T00:00:00`);
+        return Number.isFinite(date.getTime())
+          ? date.toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" })
+          : "Not provided";
+      })()
+    : profileError ? "Could not load customer profile" : profileLoaded ? "Not provided" : "Loading…";
   return <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
     <section className="customer-details-modal" role="dialog" aria-modal="true" aria-labelledby="customer-details-title">
       <div className="modal-heading"><div><span className="eyebrow">ORDER #{order.id.slice(-9).toUpperCase()}</span><h2 id="customer-details-title">Customer details</h2></div><button type="button" onClick={onClose} aria-label="Close customer details"><X size={19} /></button></div>
       <div className="customer-profile-card"><span className="customer-profile-avatar"><UserRound size={22} /></span><span><strong>{order.address?.name || "Name not provided"}</strong><small>Customer account · {order.userId}</small></span></div>
       <div className="customer-details-grid">
-        <CustomerDetail icon={<Mail size={16} />} label="Email address" value={customerEmail || (emailError ? "Could not load customer email" : "Not available for this order")} />
+        <CustomerDetail icon={<Mail size={16} />} label="Email address" value={customerEmail || (profileError ? "Could not load customer email" : profileLoaded ? "Not available for this order" : "Loading…")} />
+        <CustomerDetail icon={<CalendarDays size={16} />} label="Date of birth" value={formattedDateOfBirth} />
         <CustomerDetail icon={<Phone size={16} />} label="Phone number" value={order.address?.phone || "Not provided"} />
         <CustomerDetail icon={<MapPin size={16} />} label="Delivery address" value={[order.address?.line1, order.address?.city, order.address?.state, order.address?.pincode].filter(Boolean).join(", ") || "Address not available"} wide />
       </div>
-      {emailError && <p className="form-error customer-email-error">{emailError}</p>}
+      {profileError && <p className="form-error customer-email-error">{profileError}</p>}
       <section className="customer-order-items" aria-label="Products in this order">
         <h3>Products in this order</h3>
         {order.items.map((item, index) => <article className="customer-order-item" key={`${item.productId}-${item.option ?? "default"}-${index}`}>

@@ -30,7 +30,7 @@ export default function TermsAndConditionsPage() {
         },
         {
           heading: "Prices, offers, and delivery charges",
-          paragraphs: ["Prices are shown in Indian rupees. Applicable discounts, taxes, and delivery charges are displayed during checkout before you place the order. Offers and coupon codes may have conditions, limits, and expiry dates.", "Delivery is free when the product subtotal is ₹999 or more. A ₹70 delivery charge applies when the product subtotal is below ₹999. The threshold is based on the product subtotal before discounts, as calculated at checkout. Delivery availability and timing depend on the address and delivery service."],
+          paragraphs: ["Prices are shown in Indian rupees. Applicable discounts, taxes, and delivery charges are displayed during checkout before you place the order. Offers and coupon codes may have conditions, limits, and expiry dates.", "Delivery charges may be enabled or disabled by the store. When enabled, delivery is free when the product subtotal is ₹999 or more, and a ₹70 charge applies below ₹999. The threshold is based on the product subtotal before discounts, as calculated at checkout. The delivery fee shown at checkout is the final amount. Delivery availability and timing depend on the address and delivery service."],
         },
         {
           heading: "Orders and payment",

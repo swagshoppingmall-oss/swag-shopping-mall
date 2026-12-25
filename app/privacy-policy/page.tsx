@@ -25,6 +25,7 @@ export default function PrivacyPolicyPage() {
           paragraphs: ["Depending on how you use the website, we may handle information you provide and information needed to run the store."],
           bullets: [
             "Account details, such as your email address and Firebase account identifier, when you sign in.",
+            "Date of birth provided during account registration; it is stored in the account profile and visible to authorized store administrators for customer support and account management.",
             "Checkout and delivery details, such as your name, phone number, delivery address, selected items, and order instructions.",
             "Order and payment records, including totals, payment method, order status, and Razorpay payment references.",
             "Shopping preferences such as cart contents and saved items, which may be kept in your browser storage.",

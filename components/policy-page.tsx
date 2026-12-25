@@ -19,7 +19,7 @@ export function PolicyPage({ title, intro, sections }: PolicyPageProps) {
         <span className="eyebrow">SWAG SHOPPING MALL · CUSTOMER INFORMATION</span>
         <h1>{title}</h1>
         <p>{intro}</p>
-        <small>Last updated: 30 November 2026</small>
+        <small>Last updated: 25 December 2026</small>
       </header>
       <div className="policy-content">
         {sections.map((section, index) => (

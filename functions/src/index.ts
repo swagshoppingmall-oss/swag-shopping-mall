@@ -13,8 +13,8 @@ const razorpayKeySecret = defineSecret("RAZORPAY_KEY_SECRET");
 const FREE_DELIVERY_THRESHOLD = 99900;
 const DELIVERY_FEE = 7000;
 
-function getDeliveryFee(subtotal: number) {
-  return subtotal >= FREE_DELIVERY_THRESHOLD ? 0 : DELIVERY_FEE;
+function getDeliveryFee(subtotal: number, enabled = true) {
+  return !enabled || subtotal >= FREE_DELIVERY_THRESHOLD ? 0 : DELIVERY_FEE;
 }
 
 type CartLine = { productId: string; quantity: number; option?: string };
@@ -192,7 +192,8 @@ export const createRazorpayOrder = onCall(
     const items = await getPricedItems(data.items);
     const subtotal = items.reduce((sum, item) => sum + item.price * item.quantity, 0);
     const discount = await getDiscount(data.couponCode, subtotal);
-    const deliveryFee = getDeliveryFee(subtotal);
+    const deliverySettings = await db.collection("storeSettings").doc("payments").get();
+    const deliveryFee = getDeliveryFee(subtotal, deliverySettings.data()?.deliveryChargesEnabled !== false);
     const total = Math.max(0, subtotal - discount + deliveryFee);
     if (total < 100) throw new HttpsError("failed-precondition", "Order total must be at least ₹1.");
     const razorpay = new Razorpay({ key_id: razorpayKeyId.value(), key_secret: razorpayKeySecret.value() });
@@ -229,9 +230,8 @@ export const createCashOnDeliveryOrder = onCall(async (request) => {
   const items = await getPricedItems(data.items);
   const subtotal = items.reduce((sum, item) => sum + item.price * item.quantity, 0);
   const discount = await getDiscount(data.couponCode, subtotal);
-  const deliveryFee = getDeliveryFee(subtotal);
-  const total = Math.max(0, subtotal - discount + deliveryFee);
-  if (total < 1) throw new HttpsError("failed-precondition", "Order total must be at least ₹1.");
+  let deliveryFee = 0;
+  let total = 0;
 
   const orderRef = db.collection("orders").doc();
   await db.runTransaction(async (transaction) => {
@@ -240,6 +240,9 @@ export const createCashOnDeliveryOrder = onCall(async (request) => {
     if (settingsSnap.data()?.cashOnDeliveryEnabled !== true) {
       throw new HttpsError("failed-precondition", "Cash on delivery is currently unavailable.");
     }
+    deliveryFee = getDeliveryFee(subtotal, settingsSnap.data()?.deliveryChargesEnabled !== false);
+    total = Math.max(0, subtotal - discount + deliveryFee);
+    if (total < 1) throw new HttpsError("failed-precondition", "Order total must be at least ₹1.");
     const quantitiesByProduct = new Map<string, number>();
     items.forEach((item) => quantitiesByProduct.set(item.productId, (quantitiesByProduct.get(item.productId) ?? 0) + item.quantity));
     const productRefs = [...quantitiesByProduct.keys()].map((productId) => db.collection("products").doc(productId));

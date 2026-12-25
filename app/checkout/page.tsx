@@ -13,6 +13,7 @@ import type { DeliveryAddress } from "@/lib/types";
 import { formatPrice, getDeliveryFee } from "@/lib/utils";
 
 type RazorpayFailure = { error?: { description?: string } };
+type AppliedCoupon = { code: string; value: number; minOrder: number; maxDiscount?: number };
 
 declare global {
   interface Window {
@@ -26,7 +27,7 @@ declare global {
 const initialAddress: DeliveryAddress = { name: "", phone: "", line1: "", city: "", state: "", pincode: "" };
 
 export default function CheckoutPage() {
-  const { products, cart, user, demoLoginEnabled, cashOnDeliveryEnabled, placeDemoOrder, clearCart } = useStore();
+  const { products, cart, user, demoLoginEnabled, cashOnDeliveryEnabled, deliveryChargesEnabled, placeDemoOrder, clearCart } = useStore();
   const router = useRouter();
   const [address, setAddress] = useState(initialAddress);
   const [savedAddress, setSavedAddress] = useState<DeliveryAddress | null>(null);
@@ -40,6 +41,8 @@ export default function CheckoutPage() {
   const [pendingVerification, setPendingVerification] = useState<Record<string, string> | null>(null);
   const [offerMessage, setOfferMessage] = useState("");
   const [offerApplied, setOfferApplied] = useState(false);
+  const [appliedCoupon, setAppliedCoupon] = useState<AppliedCoupon | null>(null);
+  const [couponBusy, setCouponBusy] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState("upi");
   const lines = Object.entries(cart).map(([key, quantity]) => {
     const { productId, option } = parseCartLineKey(key);
@@ -48,8 +51,17 @@ export default function CheckoutPage() {
   const invalidOptionLines = lines.filter(({ product, option }) => !isCartOptionValid(product!, option));
   const subtotal = lines.reduce((total, line) => total + getProductPrice(line.product!, line.option) * line.quantity, 0);
   const demoMode = demoLoginEnabled && user?.isDemo === true;
-  const discount = demoMode && offerApplied ? Math.min(Math.floor(subtotal * 0.1), 25000) : 0;
-  const deliveryFee = getDeliveryFee(subtotal);
+  const discount = offerApplied && appliedCoupon && subtotal >= appliedCoupon.minOrder
+    ? Math.min(Math.floor(subtotal * appliedCoupon.value / 100), appliedCoupon.maxDiscount ?? subtotal)
+    : 0;
+  const deliveryFee = getDeliveryFee(subtotal, deliveryChargesEnabled);
+  const deliveryNote = !deliveryChargesEnabled
+    ? demoMode ? "Preview order only. No payment will be processed. Delivery charges are currently turned off." : "Delivery charges are currently turned off."
+    : demoMode
+      ? "Preview order only. No payment will be processed. Free delivery on orders of ₹999 or more; ₹70 below ₹999."
+      : paymentMethod === "cod"
+        ? "Pay the order total in cash when it's delivered. Free delivery on orders of ₹999 or more; ₹70 below ₹999."
+        : "Free delivery on orders of ₹999 or more; ₹70 delivery charge below ₹999. Any eligible discount is applied at checkout.";
 
   useEffect(() => {
     let cancelled = false;
@@ -129,28 +141,64 @@ export default function CheckoutPage() {
     }
   }
 
-  function applyOffer() {
+  async function applyOffer() {
     setOfferMessage("");
     setOfferApplied(false);
-    if (demoMode) {
-      if (couponCode.trim().toUpperCase() !== "WELCOME10") {
-        setOfferMessage("Try the sample code WELCOME10.");
-        return;
-      }
-      if (subtotal < 50000) {
-        setOfferMessage("WELCOME10 applies to orders of ₹500 or more.");
-        return;
-      }
-      setCouponCode("WELCOME10");
-      setOfferApplied(true);
-      setOfferMessage("10% off applied — up to ₹250 off!");
-      return;
-    }
-    if (!couponCode.trim()) {
+    setAppliedCoupon(null);
+    const code = couponCode.trim().toUpperCase();
+    if (!code) {
       setOfferMessage("Enter a discount code to apply it.");
       return;
     }
-    setOfferMessage("Your discount code will be verified securely before payment.");
+    setCouponBusy(true);
+    try {
+      let coupon: AppliedCoupon | null = null;
+      if (demoMode) {
+        const saved = localStorage.getItem("bazaar-demo-coupons");
+        const parsed: unknown = saved ? JSON.parse(saved) : [];
+        const coupons = Array.isArray(parsed) ? parsed as Array<Record<string, unknown>> : [];
+        const custom = coupons.find((item) => item.id === code && item.active === true);
+        if (custom && custom.type === "percent" && typeof custom.value === "number" && typeof custom.minOrder === "number") {
+          coupon = { code, value: custom.value, minOrder: custom.minOrder, ...(typeof custom.maxDiscount === "number" ? { maxDiscount: custom.maxDiscount } : {}) };
+        } else if (code === "WELCOME10") {
+          coupon = { code, value: 10, minOrder: 50000, maxDiscount: 25000 };
+        }
+      } else if (firebaseConfigured) {
+        const snapshot = await getDoc(doc(db, "coupons", code));
+        const data = snapshot.data();
+        if (snapshot.exists() && data?.active === true && data.type === "percent" &&
+          typeof data.value === "number" && typeof data.minOrder === "number") {
+          const expiry = data.expiresAt?.toDate?.();
+          if (!expiry || expiry.getTime() >= Date.now()) {
+            coupon = {
+              code,
+              value: data.value,
+              minOrder: data.minOrder,
+              ...(typeof data.maxDiscount === "number" ? { maxDiscount: data.maxDiscount } : {}),
+            };
+          }
+        }
+      }
+      if (!coupon || !Number.isFinite(coupon.value) || coupon.value <= 0 || coupon.value > 100 ||
+        !Number.isFinite(coupon.minOrder) || coupon.minOrder < 0 ||
+        (coupon.maxDiscount !== undefined && (!Number.isFinite(coupon.maxDiscount) || coupon.maxDiscount < 0))) {
+        setOfferMessage("That coupon is invalid, inactive, or expired.");
+        return;
+      }
+      if (subtotal < coupon.minOrder) {
+        setOfferMessage(`This coupon applies to purchases of ${formatPrice(coupon.minOrder)} or more.`);
+        return;
+      }
+      setCouponCode(code);
+      setAppliedCoupon(coupon);
+      setOfferApplied(true);
+      setOfferMessage(`${coupon.value}% discount applied${coupon.maxDiscount ? ` — up to ${formatPrice(coupon.maxDiscount)} off` : ""}.`);
+    } catch (cause) {
+      console.error("Unable to validate coupon.", cause);
+      setOfferMessage("We couldn’t validate that coupon. Please try again.");
+    } finally {
+      setCouponBusy(false);
+    }
   }
 
   function isAddressComplete(value: DeliveryAddress) {
@@ -242,7 +290,7 @@ export default function CheckoutPage() {
         const result = await createOrder({
           items: lines.map(({ productId, quantity, option }) => ({ productId, quantity, ...(option ? { option } : {}) })),
           address,
-          ...(couponCode.trim() ? { couponCode: couponCode.trim().toUpperCase() } : {}),
+          ...(offerApplied && appliedCoupon ? { couponCode: appliedCoupon.code } : {}),
         });
         clearCart();
         router.replace(`/orders?placed=${encodeURIComponent(result.data.orderId)}&cod=1`);
@@ -268,7 +316,7 @@ export default function CheckoutPage() {
       const result = await createOrder({
         items: lines.map(({ productId, quantity, option }) => ({ productId, quantity, ...(option ? { option } : {}) })),
         address,
-        ...(couponCode.trim() ? { couponCode: couponCode.trim().toUpperCase() } : {}),
+        ...(offerApplied && appliedCoupon ? { couponCode: appliedCoupon.code } : {}),
       });
       const { orderId, amount, currency, keyId } = result.data;
       const razorpay = new RazorpayCheckout({
@@ -327,7 +375,7 @@ export default function CheckoutPage() {
           ["pincode", "PIN code", "6-digit PIN code", "text"],
         ] as const).map(([field, label, placeholder, type]) => <label key={field} className={field === "line1" ? "field-wide" : ""}>{label}<input required value={address[field]} type={type} inputMode={field === "phone" || field === "pincode" ? "numeric" : undefined} pattern={field === "phone" ? "[0-9]{10}" : field === "pincode" ? "[0-9]{6}" : undefined} maxLength={field === "phone" ? 10 : field === "pincode" ? 6 : undefined} placeholder={placeholder} onChange={(event) => setAddress({ ...address, [field]: event.target.value })} /></label>)}</div><div className="address-form-actions"><button type="button" className="text-link" onClick={saveAddress} disabled={savingAddress || !isAddressComplete(address)}>{savingAddress ? "Saving address…" : "Save address"}</button>{savedAddress && <button type="button" className="text-link" onClick={() => { setAddress(savedAddress); setAddressEditing(false); setMessage(""); }}>Cancel</button>}</div></>}
       </section>
-      <section className="checkout-section coupon-section"><div className="checkout-section-title"><span>02</span><div><h2>Have a little something extra?</h2><p>Apply a discount code</p></div></div><div className="coupon-input"><Tag size={17} /><input value={couponCode} onChange={(event) => { setCouponCode(event.target.value.toUpperCase()); setOfferApplied(false); setOfferMessage(""); }} placeholder="Enter discount code" /><button type="button" onClick={applyOffer}>{offerApplied ? "Applied ✓" : "Apply"}</button></div><p className={`coupon-hint ${offerApplied ? "offer-success" : offerMessage ? "offer-error" : ""}`}>{offerMessage || (demoMode ? "Try WELCOME10 for 10% off orders over ₹500 (up to ₹250 off)." : "Eligible offers are verified securely when you place your order.")}</p></section>
+      <section className="checkout-section coupon-section"><div className="checkout-section-title"><span>02</span><div><h2>Have a little something extra?</h2><p>Apply a discount code</p></div></div><div className="coupon-input"><Tag size={17} /><input value={couponCode} onChange={(event) => { setCouponCode(event.target.value.toUpperCase()); setOfferApplied(false); setAppliedCoupon(null); setOfferMessage(""); }} placeholder="Enter discount code" /><button type="button" disabled={couponBusy} onClick={() => void applyOffer()}>{couponBusy ? "Checking…" : offerApplied ? "Applied ✓" : "Apply"}</button></div><p className={`coupon-hint ${offerApplied ? "offer-success" : offerMessage ? "offer-error" : ""}`}>{offerMessage || (demoMode ? "Try WELCOME10 for 10% off orders over ₹500 (up to ₹250 off)." : "Enter an active coupon to preview its discount.")}</p></section>
       <section className="checkout-section demo-payment-section"><div className="checkout-section-title"><span>03</span><div><h2>{demoMode ? "Try a payment option" : "Payment method"}</h2><p>{demoMode ? "No real charge—this is a safe demo checkout." : "Choose how you’d like to pay."}</p></div></div><div className="demo-payment-options"><label className={paymentMethod === "upi" ? "selected" : ""}><input type="radio" name="payment-method" value="upi" checked={paymentMethod === "upi"} disabled={busy || Boolean(pendingVerification)} onChange={() => setPaymentMethod("upi")} /><Wallet size={17} /><span><strong>UPI / online</strong><small>{demoMode ? "Simulate a successful payment" : "Pay securely with Razorpay"}</small></span><Check size={15} /></label>{cashOnDeliveryEnabled && <label className={paymentMethod === "cod" ? "selected" : ""}><input type="radio" name="payment-method" value="cod" checked={paymentMethod === "cod"} disabled={busy || Boolean(pendingVerification)} onChange={() => setPaymentMethod("cod")} /><CreditCard size={17} /><span><strong>Cash on delivery</strong><small>{demoMode ? "Test the COD order flow" : "Pay in cash when your order arrives"}</small></span><Check size={15} /></label>}{demoMode && <label className={paymentMethod === "fail" ? "selected" : ""}><input type="radio" name="payment-method" value="fail" checked={paymentMethod === "fail"} disabled={busy} onChange={() => setPaymentMethod("fail")} /><LockKeyhole size={17} /><span><strong>Payment failure</strong><small>Test a declined payment</small></span><Check size={15} /></label>}</div></section>
       {!user && <p className="form-error">Please <Link href="/login?next=/checkout">sign in</Link> before checkout.</p>}
       {invalidOptionLines.length > 0 && <p className="form-error">A product in your bag now requires a size. Return to your bag, remove it, and add it again with a size selected.</p>}
@@ -335,7 +383,7 @@ export default function CheckoutPage() {
       <button className="button button-dark place-order-button" disabled={busy || addressLoading || savingAddress || invalidOptionLines.length > 0 || (!demoMode && paymentMethod !== "cod" && !scriptReady && !pendingVerification)}>{submitLabel}</button>
       <p className="secure-note"><LockKeyhole size={14} /> {demoMode ? "Demo only · No money will be charged" : paymentMethod === "cod" ? "No payment is taken now · Pay when your order arrives" : "Payments securely processed by Razorpay"}</p>
     </form>
-    <aside className="order-summary checkout-summary"><h2>A little recap</h2><div className="checkout-items">{lines.map(({ product, quantity, option }, index) => <div className="checkout-item" key={`${product!.id}-${option ?? "default"}-${index}`}><img src={product!.image} alt="" /><span><strong>{product!.name}</strong><small>{option ? `Size ${option} · ` : ""}Qty ${quantity} · {product!.unit}</small></span><b>{formatPrice(getProductPrice(product!, option) * quantity)}</b></div>)}</div><div className="summary-row"><span>Subtotal</span><strong>{formatPrice(subtotal)}</strong></div>{discount > 0 && <div className="summary-row demo-discount"><span>WELCOME10 · 10% off</span><strong>−{formatPrice(discount)}</strong></div>}<div className="summary-row"><span>Delivery</span><strong>{deliveryFee ? formatPrice(deliveryFee) : "Free"}</strong></div><div className="summary-row summary-total"><span>{demoMode ? "Demo total" : paymentMethod === "cod" ? "Order total" : "Total before offer"}</span><strong>{formatPrice(subtotal - discount + deliveryFee)}</strong></div><p className="summary-note">{demoMode ? "Preview order only. No payment will be processed. Free delivery on orders of ₹999 or more; ₹70 below ₹999." : paymentMethod === "cod" ? "Pay the order total in cash when it's delivered. Free delivery on orders of ₹999 or more; ₹70 below ₹999." : "Free delivery on orders of ₹999 or more; ₹70 delivery charge below ₹999. Any eligible discount is applied at checkout."}</p><div className="delivery-estimate"><Truck size={18} /><span><strong>Thoughtful things, on their way</strong><small>Usually delivered in 3–5 business days</small></span></div></aside></div>
+    <aside className="order-summary checkout-summary"><h2>A little recap</h2><div className="checkout-items">{lines.map(({ product, quantity, option }, index) => <div className="checkout-item" key={`${product!.id}-${option ?? "default"}-${index}`}><img src={product!.image} alt="" /><span><strong>{product!.name}</strong><small>{option ? `Size ${option} · ` : ""}Qty ${quantity} · {product!.unit}</small></span><b>{formatPrice(getProductPrice(product!, option) * quantity)}</b></div>)}</div><div className="summary-row"><span>Subtotal</span><strong>{formatPrice(subtotal)}</strong></div>{discount > 0 && <div className="summary-row demo-discount"><span>{appliedCoupon?.code} · {appliedCoupon?.value}% off</span><strong>−{formatPrice(discount)}</strong></div>}<div className="summary-row"><span>Delivery</span><strong>{deliveryFee ? formatPrice(deliveryFee) : "Free"}</strong></div><div className="summary-row summary-total"><span>{demoMode ? "Demo total" : paymentMethod === "cod" ? "Order total" : "Order total"}</span><strong>{formatPrice(subtotal - discount + deliveryFee)}</strong></div><p className="summary-note">{deliveryNote}</p><div className="delivery-estimate"><Truck size={18} /><span><strong>Thoughtful things, on their way</strong><small>Usually delivered in 3–5 business days</small></span></div></aside></div>
   </div>;
 }
 

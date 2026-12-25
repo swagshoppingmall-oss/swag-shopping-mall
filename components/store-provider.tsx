@@ -12,7 +12,7 @@ import { DEMO_PRODUCTS } from "@/lib/demo-products";
 import { DEMO_ADMIN, DEMO_CUSTOMER, DEMO_LOGIN_ENABLED } from "@/lib/demo-auth";
 import { cartLineKey, getProductPrice, getProductStock, isCartOptionValid, parseCartLineKey } from "@/lib/cart";
 import type { Product, StoreOrder } from "@/lib/types";
-import { getDeliveryFee } from "@/lib/utils";
+import { formatPrice, getDeliveryFee } from "@/lib/utils";
 
 type StoreUser = Pick<User, "uid" | "email" | "displayName"> & { isDemo?: boolean };
 const DEFAULT_CATEGORIES = ["Grocery", "Home & Living", "Kitchen", "Fashion"];
@@ -25,6 +25,8 @@ type StoreContextValue = {
   deleteCategory: (name: string) => Promise<void>;
   cashOnDeliveryEnabled: boolean;
   setCashOnDeliveryEnabled: (enabled: boolean) => Promise<void>;
+  deliveryChargesEnabled: boolean;
+  setDeliveryChargesEnabled: (enabled: boolean) => Promise<void>;
   user: StoreUser | null;
   isAdmin: boolean;
   demoLoginEnabled: boolean;
@@ -58,6 +60,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [categories, setCategories] = useState(DEFAULT_CATEGORIES);
   const [categoryImages, setCategoryImages] = useState<Record<string, string>>({});
   const [cashOnDeliveryEnabled, setCashOnDeliveryEnabledState] = useState(false);
+  const [deliveryChargesEnabled, setDeliveryChargesEnabledState] = useState(true);
   const [user, setUser] = useState<StoreUser | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [cart, setCart] = useState<Record<string, number>>({});
@@ -90,6 +93,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       }
       if (demoLoginEnabled) {
         setCashOnDeliveryEnabledState(localStorage.getItem("bazaar-cod-enabled") === "true");
+        setDeliveryChargesEnabledState(localStorage.getItem("bazaar-delivery-charges-enabled") !== "false");
         const savedCategories = localStorage.getItem("bazaar-demo-categories");
         if (savedCategories) {
           const parsedCategories: unknown = JSON.parse(savedCategories);
@@ -148,9 +152,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (!firebaseConfigured) return;
     return onSnapshot(doc(db, "storeSettings", "payments"), (snapshot) => {
       setCashOnDeliveryEnabledState(snapshot.data()?.cashOnDeliveryEnabled === true);
+      setDeliveryChargesEnabledState(snapshot.data()?.deliveryChargesEnabled !== false);
     }, (error) => {
       console.error("Unable to load store payment settings.", error);
       setCashOnDeliveryEnabledState(false);
+      setDeliveryChargesEnabledState(true);
     });
   }, []);
 
@@ -297,6 +303,20 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }, { merge: true });
     setCashOnDeliveryEnabledState(enabled);
   }, [demoLoginEnabled, isAdmin, user]);
+  const updateDeliveryChargesEnabled = useCallback(async (enabled: boolean) => {
+    if (!isAdmin) throw new Error("Administrator access is required to update delivery settings.");
+    if (user?.isDemo && demoLoginEnabled) {
+      localStorage.setItem("bazaar-delivery-charges-enabled", String(enabled));
+      setDeliveryChargesEnabledState(enabled);
+      return;
+    }
+    if (!firebaseConfigured) throw new Error("Connect Firebase before updating delivery settings.");
+    await setDoc(doc(db, "storeSettings", "payments"), {
+      deliveryChargesEnabled: enabled,
+      updatedAt: serverTimestamp(),
+    }, { merge: true });
+    setDeliveryChargesEnabledState(enabled);
+  }, [demoLoginEnabled, isAdmin, user]);
   const saveCategory = useCallback(async (name: string, previousName?: string, imageUrl?: string) => {
     if (!isAdmin) throw new Error("Administrator access is required to manage categories.");
     const normalizedName = name.trim();
@@ -429,10 +449,25 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const subtotal = items.reduce((sum, item) => sum + item.price * item.quantity, 0);
     let discount = 0;
     if (couponCode.trim()) {
-      if (couponCode.trim().toUpperCase() !== "WELCOME10" || subtotal < 50000) {
-        throw new Error("WELCOME10 is a demo offer for orders of ₹500 or more.");
+      const code = couponCode.trim().toUpperCase();
+      const savedCoupons = localStorage.getItem("bazaar-demo-coupons");
+      const parsedCoupons: unknown = savedCoupons ? JSON.parse(savedCoupons) : [];
+      const coupons = Array.isArray(parsedCoupons) ? parsedCoupons as Array<Record<string, unknown>> : [];
+      const custom = coupons.find((item) => item.id === code && item.active === true && item.type === "percent");
+      const coupon = custom && typeof custom.value === "number" && typeof custom.minOrder === "number"
+        ? custom
+        : code === "WELCOME10"
+          ? { value: 10, minOrder: 50000, maxDiscount: 25000 }
+          : null;
+      if (!coupon || !Number.isFinite(coupon.value) || Number(coupon.value) <= 0 ||
+        Number(coupon.value) > 100 || !Number.isFinite(coupon.minOrder) || Number(coupon.minOrder) < 0) {
+        throw new Error("That demo coupon is invalid or inactive.");
       }
-      discount = Math.min(Math.floor(subtotal * 10 / 100), 25000);
+      if (subtotal < Number(coupon.minOrder)) {
+        throw new Error(`This coupon applies to purchases of ${formatPrice(Number(coupon.minOrder))} or more.`);
+      }
+      const maximumDiscount = typeof coupon.maxDiscount === "number" ? coupon.maxDiscount : subtotal;
+      discount = Math.min(Math.floor(subtotal * Number(coupon.value) / 100), maximumDiscount);
     }
 
     const orderId = `DEMO-${Date.now().toString(36).toUpperCase()}`;
@@ -444,8 +479,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       address,
       subtotal,
       discount,
-      deliveryFee: getDeliveryFee(subtotal),
-      total: subtotal - discount + getDeliveryFee(subtotal),
+      deliveryFee: getDeliveryFee(subtotal, deliveryChargesEnabled),
+      total: subtotal - discount + getDeliveryFee(subtotal, deliveryChargesEnabled),
       status: "confirmed",
       createdAt: new Date(),
       payment: { provider: "demo", method: paymentMethod, paymentId: "DEMO-PAYMENT" },
@@ -468,7 +503,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     });
     setCart({});
     return order;
-  }, [cart, cashOnDeliveryEnabled, products, user]);
+  }, [cart, cashOnDeliveryEnabled, deliveryChargesEnabled, products, user]);
   const advanceDemoOrder = useCallback((orderId: string) => {
     if (!demoLoginEnabled || !user?.isDemo) return;
     const stages = ["confirmed", "processing", "shipped", "delivered"];
@@ -557,6 +592,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const value = useMemo(() => ({
     products, categories, categoryImages, saveCategory, deleteCategory,
     cashOnDeliveryEnabled, setCashOnDeliveryEnabled: updateCashOnDeliveryEnabled,
+    deliveryChargesEnabled, setDeliveryChargesEnabled: updateDeliveryChargesEnabled,
     user, isAdmin, demoLoginEnabled, signInDemo, signOutUser,
     saveDemoProduct, deleteDemoProduct, setDemoOrderStatus,
     cart, favorites, orders, loading, search, setSearch,
@@ -564,6 +600,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     placeDemoOrder, advanceDemoOrder,
   }), [products, user, isAdmin, cart, favorites, orders, loading, search, category,
     categories, categoryImages, saveCategory, deleteCategory, cashOnDeliveryEnabled, updateCashOnDeliveryEnabled,
+    deliveryChargesEnabled, updateDeliveryChargesEnabled,
     demoLoginEnabled, signInDemo, signOutUser, saveDemoProduct, deleteDemoProduct, setDemoOrderStatus,
     addToCart, setQuantity, removeFromCart, toggleFavorite, clearCart,
     placeDemoOrder, advanceDemoOrder]);
